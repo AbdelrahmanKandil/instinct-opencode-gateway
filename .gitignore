@@ -1,0 +1,12 @@
+.env
+*.session
+*.session-journal
+__pycache__/
+.venv/
+last_request.json
+login.log
+probe.log
+server.log
+otp.txt
+password.txt
+.DS_Store

@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+INSTRUCTIONS_BASH = (
+    "I run the commands on my machine; you tell me what to run.\n"
+    "Reply with exactly one bash code block and nothing else for the next step.\n"
+    "When everything is done, reply with your final answer and no code block."
+)
+
+INSTRUCTIONS_JSON = (
+    "[tool protocol] You may call tools. Reply with exactly ONE JSON object and no prose:\n"
+    '  call: {"tool":"<name>","arguments":{...}}\n'
+    '  done: {"answer":"<text>"}\n'
+    "Use a tool only when you need real data or to change files. Otherwise answer."
+)
+
+BASH_LANGS = {"bash", "sh", "shell", "zsh", "console"}
+
+CATALOG_BUDGET = 1000
+RESULTS_BUDGET = 1200
+USER_BUDGET = 1000
+
+
+@dataclass
+class PromptPlan:
+    text: str
+    tool_names: set[str]
+    tool_aware: bool
+
+
+@dataclass
+class ToolCall:
+    name: str
+    arguments: dict[str, Any]
+
+
+def _first_line(text: Any, limit: int) -> str:
+    return str(text or "").strip().split("\n")[0][:limit]
+
+
+def compact_catalog(tools: list[dict], allowlist: set[str]) -> tuple[str, set[str]]:
+    lines: list[str] = []
+    names: set[str] = set()
+    for item in tools or []:
+        fn = item.get("function") if isinstance(item, dict) else None
+        if not isinstance(fn, dict):
+            continue
+        name = str(fn.get("name") or "").strip()
+        if not name or (allowlist and name not in allowlist):
+            continue
+        params = fn.get("parameters") or {}
+        props = params.get("properties") or {}
+        required = set(params.get("required") or [])
+        args = ", ".join(f"{k}{'*' if k in required else ''}" for k in list(props)[:8])
+        desc = _first_line(fn.get("description"), 90)
+        lines.append(f"- {name}({args}): {desc}")
+        names.add(name)
+    text = "\n".join(lines)
+    if len(text) > CATALOG_BUDGET:
+        text = text[:CATALOG_BUDGET] + "\n[...tools truncated]"
+    return text, names
+
+
+def recent_tool_results(messages: list[dict[str, Any]]) -> str:
+    """Tool results / notes that follow the latest user message."""
+    names_by_id: dict[str, str] = {}
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
+            call_id = str(call.get("id") or "")
+            fn = call.get("function") or {}
+            if call_id:
+                names_by_id[call_id] = str(fn.get("name") or "tool")
+
+    results: list[str] = []
+    idx = len(messages) - 1
+    while idx >= 0 and messages[idx].get("role") != "user":
+        message = messages[idx]
+        if message.get("role") == "tool":
+            content = message.get("content")
+            text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+            name = names_by_id.get(str(message.get("tool_call_id") or ""), "tool")
+            results.append(f"[{name}] {text}")
+        idx -= 1
+    return "\n".join(reversed(results))
+
+
+def build_tool_prompt(
+    user_text: str,
+    tool_results: str,
+    catalog: str,
+    *,
+    bash_ok: bool = True,
+) -> str:
+    if bash_ok:
+        parts = [INSTRUCTIONS_BASH]
+        if tool_results:
+            trimmed = tool_results[:RESULTS_BUDGET]
+            if len(tool_results) > RESULTS_BUDGET:
+                trimmed += "\n[...results truncated]"
+            parts.append("Output of the last command:\n" + trimmed)
+        parts.append("Request:\n" + user_text[:USER_BUDGET])
+        return "\n\n".join(parts)
+
+    instructions = INSTRUCTIONS_JSON
+    parts = [instructions, "Tools available to me:\n" + (catalog or "(none)")]
+    if tool_results:
+        trimmed = tool_results[:RESULTS_BUDGET]
+        if len(tool_results) > RESULTS_BUDGET:
+            trimmed += "\n[...results truncated]"
+        parts.append(
+            "I ran the last step. Output:\n" + trimmed + "\n"
+            "Decide the next bash command, or give your final answer if the task is done."
+        )
+    parts.append("My request:\n" + user_text[:USER_BUDGET])
+    return "\n\n".join(parts)
+
+
+_FENCE_RE = re.compile(r"```([a-zA-Z0-9_+-]*)[ \t]*\n(.*?)```", re.DOTALL)
+
+
+def _fenced_blocks(text: str) -> list[tuple[str, str]]:
+    return [(m.group(1), m.group(2)) for m in _FENCE_RE.finditer(text)]
+
+
+def _strip_fences(text: str) -> str:
+    stripped = text.strip()
+    match = re.match(r"^```[a-zA-Z0-9_-]*\s*(.*?)\s*```$", stripped, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    return stripped
+
+
+def _iter_json_objects(text: str):  # noqa: ANN201
+    for start, char in enumerate(text):
+        if char != "{":
+            continue
+        depth = 0
+        in_string = False
+        escaped = False
+        for pos in range(start, len(text)):
+            ch = text[pos]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    yield text[start : pos + 1]
+                    break
+
+
+def _decode(obj: dict[str, Any]) -> tuple[str | None, ToolCall | None]:
+    if "answer" in obj and isinstance(obj["answer"], str):
+        return obj["answer"], None
+    if "final" in obj and isinstance(obj["final"], str):
+        return obj["final"], None
+
+    call = obj
+    if isinstance(obj.get("function"), dict):
+        call = obj["function"]
+    name = call.get("tool") or call.get("name") or call.get("function")
+    if isinstance(name, dict):
+        name = name.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None, None
+
+    args: Any = call.get("arguments", call.get("args", call.get("parameters", {})))
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            return None, None
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return None, None
+    return None, ToolCall(name=name.strip(), arguments=args)
+
+
+def parse_reply(text: str, allowed: set[str]) -> tuple[str | None, ToolCall | None]:
+    """Return (answer_text, tool_call). Falls back to plain text as an answer."""
+    raw = text or ""
+    blocks = _fenced_blocks(raw)
+    if len(blocks) == 1:
+        lang, body = blocks[0]
+        language = lang.lower()
+        if language in BASH_LANGS and "bash" in allowed and body.strip():
+            command = body.strip()
+            if command.startswith("$ "):
+                command = command[2:]
+            return None, ToolCall(name="bash", arguments={"command": command})
+
+    candidates: list[str] = [_strip_fences(raw)]
+    for lang, body in blocks:
+        if lang.lower() in ("json", ""):
+            candidates.append(body.strip())
+    candidates.extend(_iter_json_objects(raw))
+
+    for candidate in candidates:
+        try:
+            obj = json.loads(candidate)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+
+        if isinstance(obj.get("tool_calls"), list) and obj["tool_calls"]:
+            answer, call = _decode(obj["tool_calls"][0])
+        else:
+            answer, call = _decode(obj)
+        if answer is not None:
+            return answer, None
+        if call is not None and (not allowed or call.name in allowed):
+            return None, call
+
+    return raw.strip(), None
+
+
+def new_call_id() -> str:
+    return f"call_{uuid.uuid4().hex[:24]}"
