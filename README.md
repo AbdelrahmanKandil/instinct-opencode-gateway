@@ -246,3 +246,7 @@ setup). Unit coverage lives in `tests/test_tools.py` and `tests/test_server.py`.
 ```sh
 PYTHONPATH=$PWD ~/telegram-recon-mcp/.venv/bin/python -m unittest discover -s tests -v
 ```
+
+Before pushing, `./scripts/check-secrets.sh` verifies that no `.env`, session
+file, or credential pattern is tracked. Enable it as a pre-commit hook with
+`git config core.hooksPath .githooks`.
