@@ -18,8 +18,24 @@ prompt as a normal chat message, waits for the bot's answer, and returns it as
 
 ---
 
+## ⚠️ Warnings
+
+> **1. Very limited tool calling.** Tool support is a prompt-based workaround,
+> not native function calling. The bot can ignore the protocol, refuse to emit
+> commands, or return something that only maps to `read`/`grep`/`glob`. Do not
+> rely on it for real coding tasks — use a normal model for those.
+
+> **2. If the bot goes silent.** The bot sometimes stops answering. Send it a
+> casual message from the Telegram app (for example "I love you") to wake the
+> thread. If it replies, send a *different* short message — repeating the same
+> text can trip Telegram's anti-spam/flood limits and get the account
+> restricted.
+
+---
+
 ## Contents
 
+- [⚠️ Warnings](#️-warnings)
 - [Why this exists](#why-this-exists)
 - [Features](#features)
 - [How it works](#how-it-works)
@@ -232,6 +248,10 @@ executed** — they come back as `[suggested command, no matching tool: ...]`.
 Enable with `TOOLS_MODE=auto` (default in `.env.example`) and
 `"capabilities": { "tools": true }`. Writing/editing files still needs a real
 coding model; treat tool results from a chatbot accordingly.
+
+> **Reminder:** tool-calling support is very limited (see
+> [Warnings](#️-warnings)). If the bot stops answering, wake the thread with a
+> casual Telegram message and vary your follow-ups.
 
 ## Configuration
 
