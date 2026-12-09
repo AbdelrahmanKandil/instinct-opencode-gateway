@@ -18,7 +18,7 @@ prompt as a normal chat message, waits for the bot's answer, and returns it as
 
 ---
 
-## ⚠️ Warnings
+## Warnings
 
 > **1. Very limited tool calling.** Tool support is a prompt-based workaround,
 > not native function calling. The bot can ignore the protocol, refuse to emit
@@ -35,7 +35,7 @@ prompt as a normal chat message, waits for the bot's answer, and returns it as
 
 ## Contents
 
-- [⚠️ Warnings](#️-warnings)
+- [⚠️ Warnings](#warnings)
 - [Why this exists](#why-this-exists)
 - [Features](#features)
 - [How it works](#how-it-works)
@@ -250,7 +250,7 @@ Enable with `TOOLS_MODE=auto` (default in `.env.example`) and
 coding model; treat tool results from a chatbot accordingly.
 
 > **Reminder:** tool-calling support is very limited (see
-> [Warnings](#️-warnings)). If the bot stops answering, wake the thread with a
+> [Warnings](#warnings)). If the bot stops answering, wake the thread with a
 > casual Telegram message and vary your follow-ups.
 
 ## Configuration
