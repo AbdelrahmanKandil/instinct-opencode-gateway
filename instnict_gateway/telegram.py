@@ -215,7 +215,7 @@ class TelegramGateway:
                     "id": m.id,
                     "out": bool(m.out),
                     "date": m.date.isoformat() if m.date else None,
-                    "text": redact(m.message or "")[:300],
+                    "text": redact(m.message or "")[:4000],
                 }
             )
         return rows

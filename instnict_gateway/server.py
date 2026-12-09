@@ -28,6 +28,7 @@ from .tools import (
     new_call_id,
     parse_reply,
     recent_tool_results,
+    translate_command,
 )
 
 log = logging.getLogger("instnict.server")
@@ -111,9 +112,10 @@ def plan_prompt(messages: list[dict[str, Any]], cfg: Config, body: dict[str, Any
     if not names:
         return PromptPlan(user_text, set(), False)
 
+    shell_ok = bool(names & {"bash", "read", "glob", "grep"})
     results = recent_tool_results(messages)
     return PromptPlan(
-        build_tool_prompt(user_text, results, catalog, bash_ok="bash" in names),
+        build_tool_prompt(user_text, results, catalog, bash_ok=shell_ok),
         names,
         True,
     )
@@ -224,7 +226,7 @@ def create_app(cfg: Config | None = None, gateway: TelegramGateway | None = None
             )
         try:
             if os.getenv("CAPTURE_REQUESTS") == "1":
-                (Path(__file__).resolve().parent.parent / "last_request.json").write_text(
+                (cfg.session.parent / "last_request.json").write_text(
                     json.dumps(body, ensure_ascii=False)[:200000]
                 )
         except Exception:  # noqa: BLE001
@@ -272,6 +274,14 @@ def create_app(cfg: Config | None = None, gateway: TelegramGateway | None = None
         tool_call = None
         if plan.tool_aware:
             content, tool_call = parse_reply(raw_text, plan.tool_names)
+            if tool_call is not None and tool_call.name not in plan.tool_names:
+                command = str(tool_call.arguments.get("command") or "")
+                translated = translate_command(command, plan.tool_names)
+                if translated is None:
+                    content = f"[suggested command, no matching tool: {command}]"
+                    tool_call = None
+                else:
+                    tool_call = translated
 
         if not tool_call and not (content or "").strip():
             error_type = "timeout_error" if reply.timed_out else "upstream_error"
@@ -289,7 +299,6 @@ def create_app(cfg: Config | None = None, gateway: TelegramGateway | None = None
 
         call_id = new_call_id() if tool_call else ""
         call_args = json.dumps(tool_call.arguments, ensure_ascii=False) if tool_call else ""
-
         if not body.get("stream"):
             if tool_call:
                 message: dict[str, Any] = {

@@ -142,7 +142,46 @@ class ChatTest(unittest.TestCase):
             self.assertTrue(gateway.reset_called)
 
 
+TOOLS_READ = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read",
+            "description": "Read the contents of a file or directory",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+    }
+]
+
+
 class ToolCallingTest(unittest.TestCase):
+    def test_command_translated_to_available_tool(self) -> None:
+        gateway = FakeGateway(Reply('{"command":"ls"}', 1))
+        with TestClient(create_app(make_cfg(tools_allowlist=("read",)), gateway)) as client:
+            body = post(
+                client,
+                {"messages": [{"role": "user", "content": "list files"}], "tools": TOOLS_READ},
+            ).json()
+            choice = body["choices"][0]
+            self.assertEqual(choice["finish_reason"], "tool_calls")
+            call = choice["message"]["tool_calls"][0]
+            self.assertEqual(call["function"]["name"], "read")
+            self.assertEqual(json.loads(call["function"]["arguments"]), {"path": "."})
+
+    def test_unmappable_command_falls_back_to_text(self) -> None:
+        gateway = FakeGateway(Reply('{"command":"rm -rf /"}', 1))
+        with TestClient(create_app(make_cfg(tools_allowlist=("read",)), gateway)) as client:
+            body = post(
+                client,
+                {"messages": [{"role": "user", "content": "delete"}], "tools": TOOLS_READ},
+            ).json()
+            self.assertEqual(body["choices"][0]["finish_reason"], "stop")
+            self.assertIn("no matching tool", body["choices"][0]["message"]["content"])
+
     def test_tool_call_response(self) -> None:
         gateway = FakeGateway(Reply('{"tool":"bash","arguments":{"command":"ls -la"}}', 1))
         with TestClient(create_app(make_cfg(), gateway)) as client:
@@ -158,9 +197,8 @@ class ToolCallingTest(unittest.TestCase):
             self.assertEqual(json.loads(call["function"]["arguments"]), {"command": "ls -la"})
 
             prompt = gateway.prompts[0]
-            self.assertIn("bash code block", prompt)
-            self.assertIn("Request:", prompt)
-            self.assertIn("list files", prompt)
+            self.assertIn('{"command"', prompt)
+            self.assertIn("Task: list files", prompt)
 
     def test_tool_choice_none_disables_protocol(self) -> None:
         gateway = FakeGateway(Reply('{"tool":"bash","arguments":{"command":"ls"}}', 1))

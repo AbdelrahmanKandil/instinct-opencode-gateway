@@ -104,6 +104,9 @@ cp .env.example .env        # fill TG_API_ID / TG_API_HASH / TG_PHONE
   share the same Telegram account/session.
 - If `docker compose run` has no TTY, the login falls back to file relay: write
   the code to `state/otp.txt` (and `state/password.txt` for 2FA).
+- This machine runs the Docker gateway on `:8788`; the LaunchAgent is disabled
+  (`launchctl disable gui/$(id -u)/com.fathy.instnict-gateway`) so only one
+  process uses the Telegram session.
 
 
 
@@ -161,30 +164,43 @@ opencode               # interactive, then pick "instnict" in the model picker
   update, capped by `MAX_WAIT_S`.
 - Streaming is synthesized: the full reply is produced first, then emitted as
   OpenAI SSE chunks.
-- **Chat-only by default.** OpenCode is told the model has no tools
-  (`capabilities.tools: false`), so it does not send tool schemas or expect tool
-  calls. Instinct answers as itself.
-- The bot's own guardrail forbids emitting tool calls: *"I don't put tool
-  commands in chat as text."* An experimental workaround exists (see below), but
-  it is off by default.
+- **Tool calling works through a compact shell protocol.** The bot refuses
+  `{"tool":...}` JSON, but answers `{"command":"ls"}`. The gateway translates
+  that into the file tools OpenCode actually offers (`read`, `grep`, `glob`) or
+  `bash` when it is exposed.
+- **Don't chat with the bot from the same account while it serves a request.**
+  The gateway shares the bot thread; an interleaved message can be captured as
+  the reply. Use the Telegram app on another account, or wait.
 - Images, files and voice are not forwarded.
 - The bot can be slow (≈5–30 s, longer for complex requests) and may briefly
   ignore messages when busy; `MAX_WAIT_S` (default 180 s) bounds the wait.
 
-### Tool calling (experimental, off by default)
+### Tool calling
 
-Prompt-based tool calling is implemented (`TOOLS_MODE=auto`), but Instinct will
-not emit tool calls or shell commands *for itself*. It does cooperate with the
-opposite framing: "I run the commands on my machine; you tell me what to run" —
-then it replies with a fenced `bash` block, which the gateway converts into a
-`bash` tool call. OpenCode executes it, sends the output back, and the loop
-repeats.
+The bot's guardrail rejects tool-call JSON, so the gateway asks for the smallest
+thing that works — a bare command object:
 
-Enable it with `TOOLS_MODE=auto`, `TOOLS_ALLOWLIST=bash,...` and set
-`capabilities.tools: true` in the OpenCode model config. Treat the executed
-commands as suggestions from a chatbot: keep OpenCode's `bash` permissions
-restrictive and review them before enabling `--auto`. See `tests/test_tools.py`
-for the accepted reply formats.
+```
+{"command":"<shell command>"}
+```
+
+and maps it onto the tools OpenCode actually exposes:
+
+| Bot command | Tool call |
+|---|---|
+| `ls [dir]` | `read(path=dir or ".")` |
+| `cat` / `head` / `tail FILE` | `read(path=FILE)` |
+| `grep` / `rg PATTERN [PATH]` | `grep(pattern, path)` |
+| `find [PATH]` | `glob(pattern="**/*", path)` |
+| other commands, when `bash` is offered | `bash(command)` |
+
+Pipelines and redirections are reduced to the first command. Commands with no
+mapping are **not executed**; they return as
+`[suggested command, no matching tool: ...]`. Write/edit operations still need a
+real coding model.
+
+Requires `TOOLS_MODE=auto` and `capabilities.tools: true` (both are set in this
+setup). Unit coverage lives in `tests/test_tools.py` and `tests/test_server.py`.
 
 ## Environment
 
@@ -203,9 +219,9 @@ for the accepted reply formats.
 | `MIN_SEND_GAP_MS` | `1200` | minimum gap between Telegram sends |
 | `DEDUPE_S` | `60` | reuse a reply for an identical prompt within this window |
 | `MAX_FLOOD_WAIT_S` | `90` | sleep-and-retry up to this long on Telegram flood wait |
-| `TOOLS_MODE` | `off` | `auto` enables the experimental bash-adviser loop |
+| `TOOLS_MODE` | `off` | `auto` enables the compact command/tool loop |
 | `TOOLS_ALLOWLIST` | `bash,read,write,edit,glob,grep,list` | tools offered in `auto` mode |
-| `CAPTURE_REQUESTS` | `0` | dump the last request body (debug only) |
+| `CAPTURE_REQUESTS` | `0` | dump the last request body next to the session (debug) |
 
 ## Troubleshooting
 
@@ -217,6 +233,11 @@ for the accepted reply formats.
   limiting. Wait, then retry.
 - **`database is locked`** on startup — an old gateway process still holds the
   session file: `pkill -9 -f instnict_gateway` and start again.
+- **A tool call never appears** — check `GET /debug/chat`: if the bot answered
+  `{"command":...}` but OpenCode has no matching tool, the gateway returns the
+  command as text instead of executing it.
+- **The reply looks unrelated** — someone messaged the bot from the same
+  account while a request was in flight. Retry without touching the chat.
 - **Model missing from the picker** — it is listed as `instnict/instnict`;
   `opencode models | grep instnict`.
 

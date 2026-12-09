@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
 INSTRUCTIONS_BASH = (
-    "I run the commands on my machine; you tell me what to run.\n"
-    "Reply with exactly one bash code block and nothing else for the next step.\n"
-    "When everything is done, reply with your final answer and no code block."
+    "I run shell commands on my machine; you tell me the next one.\n"
+    'Reply with JSON only: {"command":"<shell command>"}\n'
+    "If the task is done, reply with the final answer as plain text."
 )
 
 INSTRUCTIONS_JSON = (
@@ -21,9 +22,9 @@ INSTRUCTIONS_JSON = (
 
 BASH_LANGS = {"bash", "sh", "shell", "zsh", "console"}
 
-CATALOG_BUDGET = 1000
-RESULTS_BUDGET = 1200
-USER_BUDGET = 1000
+CATALOG_BUDGET = 800
+RESULTS_BUDGET = 1500
+USER_BUDGET = 700
 
 
 @dataclass
@@ -103,9 +104,9 @@ def build_tool_prompt(
         if tool_results:
             trimmed = tool_results[:RESULTS_BUDGET]
             if len(tool_results) > RESULTS_BUDGET:
-                trimmed += "\n[...results truncated]"
-            parts.append("Output of the last command:\n" + trimmed)
-        parts.append("Request:\n" + user_text[:USER_BUDGET])
+                trimmed += "\n[...truncated]"
+            parts.append("Last output:\n" + trimmed)
+        parts.append("Task: " + user_text[:USER_BUDGET].strip())
         return "\n\n".join(parts)
 
     instructions = INSTRUCTIONS_JSON
@@ -171,6 +172,15 @@ def _decode(obj: dict[str, Any]) -> tuple[str | None, ToolCall | None]:
     if "final" in obj and isinstance(obj["final"], str):
         return obj["final"], None
 
+    # Compact form the bot accepts: {"command":"ls -la"}
+    for key in ("command", "cmd", "shell", "run"):
+        value = obj.get(key)
+        if isinstance(value, str) and value.strip():
+            command = value.strip()
+            if command.startswith("$ "):
+                command = command[2:]
+            return None, ToolCall(name="bash", arguments={"command": command})
+
     call = obj
     if isinstance(obj.get("function"), dict):
         call = obj["function"]
@@ -191,6 +201,50 @@ def _decode(obj: dict[str, Any]) -> tuple[str | None, ToolCall | None]:
     if not isinstance(args, dict):
         return None, None
     return None, ToolCall(name=name.strip(), arguments=args)
+
+
+def _first_segment(command: str) -> str:
+    return re.split(r"[|<>;&]", command, maxsplit=1)[0].strip()
+
+
+def translate_command(command: str, available: set[str]) -> ToolCall | None:
+    """Map a small shell command onto the file tools OpenCode actually offers."""
+    command = _first_segment(command)
+    if not command:
+        return None
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return None
+    if not parts:
+        return None
+
+    base = parts[0]
+    args = [p for p in parts[1:] if not p.startswith("-") and p not in ("|", "||", "&&", ";")]
+
+    if base in ("ls", "dir", "ll", "la"):
+        path = args[0] if args else "."
+        if "read" in available:
+            return ToolCall("read", {"path": path})
+        if "glob" in available:
+            return ToolCall("glob", {"pattern": "*", "path": path})
+
+    if base in ("cat", "head", "tail", "less", "more", "bat") and args:
+        if "read" in available:
+            return ToolCall("read", {"path": args[-1]})
+
+    if base in ("grep", "rg", "ag") and args:
+        pattern = args[0]
+        path = args[-1] if len(args) > 1 else "."
+        if "grep" in available:
+            return ToolCall("grep", {"pattern": pattern, "path": path})
+
+    if base == "find":
+        path = args[0] if args else "."
+        if "glob" in available:
+            return ToolCall("glob", {"pattern": "**/*", "path": path})
+
+    return None
 
 
 def parse_reply(text: str, allowed: set[str]) -> tuple[str | None, ToolCall | None]:
@@ -226,7 +280,7 @@ def parse_reply(text: str, allowed: set[str]) -> tuple[str | None, ToolCall | No
             answer, call = _decode(obj)
         if answer is not None:
             return answer, None
-        if call is not None and (not allowed or call.name in allowed):
+        if call is not None and (not allowed or call.name in allowed or call.name == "bash"):
             return None, call
 
     return raw.strip(), None

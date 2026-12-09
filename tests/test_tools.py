@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from instnict_gateway.tools import ToolCall, parse_reply
+from instnict_gateway.tools import ToolCall, parse_reply, translate_command
 
 
 class ParseReplyTest(unittest.TestCase):
@@ -27,6 +27,39 @@ class ParseReplyTest(unittest.TestCase):
         raw = "```text\nhello\n```"
         _, call = parse_reply(raw, {"bash"})
         self.assertIsNone(call)
+
+    def test_compact_command_json(self) -> None:
+        _, call = parse_reply('{"command":"ls -la"}', {"bash"})
+        self.assertEqual(call, ToolCall("bash", {"command": "ls -la"}))
+
+    def test_compact_command_returned_for_translation(self) -> None:
+        _, call = parse_reply('{"command":"ls"}', {"read"})
+        self.assertEqual(call, ToolCall("bash", {"command": "ls"}))
+
+    def test_translate_ls_to_read(self) -> None:
+        self.assertEqual(translate_command("ls -la", {"read"}), ToolCall("read", {"path": "."}))
+        self.assertEqual(translate_command("ls src", {"read"}), ToolCall("read", {"path": "src"}))
+
+    def test_translate_cat_and_grep(self) -> None:
+        self.assertEqual(translate_command("cat setup.py", {"read"}), ToolCall("read", {"path": "setup.py"}))
+        self.assertEqual(
+            translate_command("grep -r TODO src", {"grep"}),
+            ToolCall("grep", {"pattern": "TODO", "path": "src"}),
+        )
+
+    def test_translate_find_to_glob(self) -> None:
+        self.assertEqual(
+            translate_command("find .", {"glob"}),
+            ToolCall("glob", {"pattern": "**/*", "path": "."}),
+        )
+
+    def test_translate_unknown_returns_none(self) -> None:
+        self.assertIsNone(translate_command("rm -rf /", {"read"}))
+        self.assertIsNone(translate_command("ls", {"edit"}))
+
+    def test_translate_pipeline_uses_first_segment(self) -> None:
+        self.assertEqual(translate_command("ls -la | head", {"read"}), ToolCall("read", {"path": "."}))
+        self.assertEqual(translate_command("cat app.py | sort", {"read"}), ToolCall("read", {"path": "app.py"}))
 
     def test_json_tool_call_still_supported(self) -> None:
         _, call = parse_reply('{"tool":"read","arguments":{"filePath":"a.txt"}}', {"read"})
