@@ -81,7 +81,31 @@ curl -s http://127.0.0.1:8788/v1/chat/completions \
   -d '{"model":"instnict","messages":[{"role":"user","content":"Reply with the word pong"}]}'
 ```
 
-## OpenCode configuration
+## Docker
+
+Everything (Python, dependencies, Telegram session) runs in one container; only
+the API port is published, on loopback.
+
+```sh
+cp .env.example .env        # fill TG_API_ID / TG_API_HASH / TG_PHONE
+./docker.sh build
+./docker.sh login           # type the Telegram code at the prompt
+./docker.sh up              # API on http://127.0.0.1:8788/v1
+./docker.sh test            # one live chat completion
+./docker.sh logs            # follow
+./docker.sh down            # stop
+```
+
+- `./state/` holds `instnict.session` (persisted volume, chmod 600). Delete it to
+  log in again with a different account.
+- The container listens on `0.0.0.0:8788` internally but Compose publishes it as
+  `127.0.0.1:8788` only. Change the host port with `GATEWAY_PORT=8789 ./docker.sh up`.
+- Don't run the Docker gateway and the LaunchAgent at the same time — they would
+  share the same Telegram account/session.
+- If `docker compose run` has no TTY, the login falls back to file relay: write
+  the code to `state/otp.txt` (and `state/password.txt` for 2FA).
+
+
 
 Already added to `~/.config/opencode/opencode.jsonc`:
 

@@ -28,6 +28,7 @@ class Config:
     max_flood_wait_s: int
     tools_mode: str
     tools_allowlist: tuple[str, ...]
+    host: str = "127.0.0.1"
 
 
 def load_config() -> Config:
@@ -59,4 +60,5 @@ def load_config() -> Config:
             ).split(",")
             if name.strip()
         ),
+        host=os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1",
     )

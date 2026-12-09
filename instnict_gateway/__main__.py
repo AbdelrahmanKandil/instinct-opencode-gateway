@@ -12,7 +12,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load_config()
     app = create_app(cfg)
-    uvicorn.run(app, host="127.0.0.1", port=cfg.port, log_level="info")
+    uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="info")
 
 
 if __name__ == "__main__":

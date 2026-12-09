@@ -1,0 +1,27 @@
+services:
+  gateway:
+    build: .
+    image: instinct-gateway:local
+    container_name: instinct-gateway
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TG_SESSION: /app/state/instnict.session
+      PORT: "8788"
+      HOST: "0.0.0.0"
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8788}:8788"
+    volumes:
+      - ./state:/app/state
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8788/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3

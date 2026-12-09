@@ -10,3 +10,4 @@ server.log
 otp.txt
 password.txt
 .DS_Store
+state/
