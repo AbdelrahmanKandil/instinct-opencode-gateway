@@ -89,7 +89,7 @@ Requests are serialized because one Telegram chat cannot serve two turns at once
 ### macOS / Linux (one command)
 
 ```bash
-git clone https://github.com/PentesterFlow/instinct-opencode-gateway.git
+git clone https://github.com/SecFathy/instinct-opencode-gateway.git
 cd instinct-opencode-gateway
 ./install.sh
 ```
@@ -106,7 +106,7 @@ The installer:
 ### Windows (Docker Desktop)
 
 ```powershell
-git clone https://github.com/PentesterFlow/instinct-opencode-gateway.git
+git clone https://github.com/SecFathy/instinct-opencode-gateway.git
 cd instinct-opencode-gateway
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
