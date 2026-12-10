@@ -21,6 +21,9 @@ INSTRUCTIONS_JSON = (
 )
 
 BASH_LANGS = {"bash", "sh", "shell", "zsh", "console"}
+# OpenCode <2 calls its shell tool "bash"; 2.x calls it "shell".
+SHELL_TOOLS = ("bash", "shell")
+_GLOB_CHARS = re.compile(r"[*?\[]")
 
 CATALOG_BUDGET = 800
 RESULTS_BUDGET = 1500
@@ -203,6 +206,18 @@ def _decode(obj: dict[str, Any]) -> tuple[str | None, ToolCall | None]:
     return None, ToolCall(name=name.strip(), arguments=args)
 
 
+def shell_tool(available: set[str]) -> str | None:
+    """The name of the shell tool the client offers, if any."""
+    for name in SHELL_TOOLS:
+        if name in available:
+            return name
+    return None
+
+
+def _is_glob(value: str) -> bool:
+    return bool(_GLOB_CHARS.search(value))
+
+
 def _first_segment(command: str) -> str:
     return re.split(r"[|<>;&]", command, maxsplit=1)[0].strip()
 
@@ -224,25 +239,41 @@ def translate_command(command: str, available: set[str]) -> ToolCall | None:
 
     if base in ("ls", "dir", "ll", "la"):
         path = args[0] if args else "."
+        if _is_glob(path) and "glob" in available:
+            return ToolCall("glob", {"pattern": path})
         if "read" in available:
             return ToolCall("read", {"path": path})
         if "glob" in available:
             return ToolCall("glob", {"pattern": "*", "path": path})
 
-    if base in ("cat", "head", "tail", "less", "more", "bat") and args:
-        if "read" in available:
-            return ToolCall("read", {"path": args[-1]})
+    if base in ("cat", "head", "tail", "less", "more", "bat", "wc", "nl") and args:
+        path = args[-1]
+        if _is_glob(path):
+            if "glob" in available:
+                return ToolCall("glob", {"pattern": path})
+        elif "read" in available:
+            return ToolCall("read", {"path": path})
 
-    if base in ("grep", "rg", "ag") and args:
+    if base in ("grep", "egrep", "rg", "ag") and args:
         pattern = args[0]
-        path = args[-1] if len(args) > 1 else "."
+        paths = args[1:]
         if "grep" in available:
-            return ToolCall("grep", {"pattern": pattern, "path": path})
+            arguments: dict[str, Any] = {"pattern": pattern, "path": "."}
+            if len(paths) == 1 and not _is_glob(paths[0]):
+                arguments["path"] = paths[0]
+            elif len(paths) == 1 and paths[0] not in ("*", "**", "**/*"):
+                arguments["include"] = paths[0]
+            return ToolCall("grep", arguments)
 
     if base == "find":
-        path = args[0] if args else "."
+        path = parts[1] if len(parts) > 1 and not parts[1].startswith("-") else "."
         if "glob" in available:
-            return ToolCall("glob", {"pattern": "**/*", "path": path})
+            pattern = "**/*"
+            if "-name" in parts:
+                idx = parts.index("-name")
+                if idx + 1 < len(parts):
+                    pattern = "**/" + parts[idx + 1]
+            return ToolCall("glob", {"pattern": pattern, "path": path})
 
     return None
 
@@ -254,7 +285,7 @@ def parse_reply(text: str, allowed: set[str]) -> tuple[str | None, ToolCall | No
     if len(blocks) == 1:
         lang, body = blocks[0]
         language = lang.lower()
-        if language in BASH_LANGS and "bash" in allowed and body.strip():
+        if language in BASH_LANGS and shell_tool(allowed) and body.strip():
             command = body.strip()
             if command.startswith("$ "):
                 command = command[2:]
@@ -280,10 +311,29 @@ def parse_reply(text: str, allowed: set[str]) -> tuple[str | None, ToolCall | No
             answer, call = _decode(obj)
         if answer is not None:
             return answer, None
-        if call is not None and (not allowed or call.name in allowed or call.name == "bash"):
+        if call is not None and (not allowed or call.name in allowed or call.name in SHELL_TOOLS):
             return None, call
 
     return raw.strip(), None
+
+
+def resolve_call(call: ToolCall, available: set[str]) -> ToolCall | None:
+    """Fit a parsed call onto the tools the client offers, or None if nothing fits.
+
+    Shell commands go to the client's shell tool under its own name; without
+    one, simple read-only commands are mapped onto read/grep/glob.
+    """
+    if call.name in SHELL_TOOLS:
+        command = str(call.arguments.get("command") or "").strip()
+        if not command:
+            return None
+        shell = shell_tool(available)
+        if shell:
+            return ToolCall(shell, {**call.arguments, "command": command})
+        return translate_command(command, available)
+    if call.name in available:
+        return call
+    return None
 
 
 def new_call_id() -> str:

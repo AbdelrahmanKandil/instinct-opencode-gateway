@@ -200,6 +200,24 @@ class ToolCallingTest(unittest.TestCase):
             self.assertIn('{"command"', prompt)
             self.assertIn("Task: list files", prompt)
 
+    def test_command_goes_to_opencode_shell_tool(self) -> None:
+        gateway = FakeGateway(Reply('{"command":"wc -l a.txt"}', 1))
+        cfg = make_cfg(tools_allowlist=("shell", "read"))
+        tools = [
+            {"type": "function", "function": {"name": "shell", "parameters": {"properties": {"command": {}}}}},
+            {"type": "function", "function": {"name": "read", "parameters": {"properties": {"path": {}}}}},
+        ]
+        with TestClient(create_app(cfg, gateway)) as client:
+            body = post(
+                client, {"messages": [{"role": "user", "content": "count lines"}], "tools": tools}
+            ).json()
+            choice = body["choices"][0]
+            self.assertEqual(choice["finish_reason"], "tool_calls")
+            fn = choice["message"]["tool_calls"][0]["function"]
+            self.assertEqual(fn["name"], "shell")
+            self.assertEqual(json.loads(fn["arguments"]), {"command": "wc -l a.txt"})
+            self.assertIn('{"command":"<shell command>"}', gateway.prompts[-1])
+
     def test_tool_choice_none_disables_protocol(self) -> None:
         gateway = FakeGateway(Reply('{"tool":"bash","arguments":{"command":"ls"}}', 1))
         with TestClient(create_app(make_cfg(), gateway)) as client:

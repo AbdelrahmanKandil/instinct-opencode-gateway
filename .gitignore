@@ -11,3 +11,4 @@ otp.txt
 password.txt
 .DS_Store
 state/
+*.egg-info/
