@@ -12,7 +12,7 @@ from telethon import TelegramClient, events
 from telethon.errors import FloodWaitError
 from telethon.tl.types import UpdateUserTyping
 
-from .assembler import EDIT, NEW, TYPING, Event, Reply, collect_reply
+from .assembler import EDIT, FILE, NEW, TYPING, Event, Reply, collect_reply, decode_document, wants_document
 from .config import Config
 from .redact import redact
 
@@ -53,14 +53,37 @@ class TelegramGateway:
 
         @client.on(events.NewMessage(from_users=bot_id))
         async def on_new(event) -> None:  # noqa: ANN001
+            info = event.file if event.document else None
+            wanted = bool(
+                info
+                and wants_document(
+                    getattr(info, "name", "") or "",
+                    getattr(info, "mime_type", "") or "",
+                    int(getattr(info, "size", 0) or 0),
+                    self.cfg.max_file_bytes,
+                )
+            )
             await self.queue.put(
                 Event(
                     kind=NEW,
                     msg_id=event.id,
                     text=event.raw_text or "",
                     has_media=bool(event.photo or event.document),
+                    pending_file=wanted,
                 )
             )
+            if not wanted:
+                return
+            name = getattr(info, "name", "") or ""
+            text = ""
+            try:
+                data = await asyncio.wait_for(event.download_media(file=bytes), timeout=60)
+                text = decode_document(data) if isinstance(data, (bytes, bytearray)) else ""
+            except Exception as exc:  # noqa: BLE001 - the reply still goes out without the file
+                log.warning("could not download reply document id=%s: %s", event.id, type(exc).__name__)
+            else:
+                log.info("downloaded reply document id=%s chars=%s", event.id, len(text))
+            await self.queue.put(Event(kind=FILE, msg_id=event.id, file_name=name, file_text=text))
 
         @client.on(events.MessageEdited(from_users=bot_id))
         async def on_edit(event) -> None:  # noqa: ANN001
@@ -142,6 +165,7 @@ class TelegramGateway:
                 start_after=sent.id,
                 idle_ms=self.cfg.idle_ms,
                 max_wait_s=self.cfg.max_wait_s,
+                file_grace_s=self.cfg.file_grace_s,
             )
             if reply.timed_out:
                 self.stats["timeouts"] += 1

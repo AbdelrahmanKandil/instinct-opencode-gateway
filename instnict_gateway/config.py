@@ -29,6 +29,20 @@ class Config:
     tools_mode: str
     tools_allowlist: tuple[str, ...]
     host: str = "127.0.0.1"
+    # the longest prompt sent to the bot (Telegram allows 4096 characters; "\n[...truncated]" is added after it)
+    max_prompt_chars: int = 3800
+    # a text-like document (json/txt/md) the bot sends back is downloaded when it is at most this many bytes; 0 turns it off
+    max_file_bytes: int = 1_000_000
+    # how long to keep waiting for a document the reply talks about, after the text stopped
+    file_grace_s: float = 12.0
+
+
+def _int_env(name: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int(os.getenv(name, "").strip() or default)
+    except ValueError:
+        return default
+    return min(max(value, low), high)
 
 
 def load_config() -> Config:
@@ -61,4 +75,7 @@ def load_config() -> Config:
             if name.strip()
         ),
         host=os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1",
+        max_prompt_chars=_int_env("MAX_PROMPT_CHARS", 3800, 200, 4080),
+        max_file_bytes=_int_env("MAX_FILE_BYTES", 1_000_000, 0, 1_000_000),
+        file_grace_s=float(_int_env("FILE_GRACE_S", 12, 0, 60)),
     )

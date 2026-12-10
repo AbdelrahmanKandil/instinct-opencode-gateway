@@ -77,7 +77,7 @@ def _extract_text(content: Any) -> str:
     return ""
 
 
-def build_prompt(messages: list[dict[str, Any]], preamble: bool) -> str:
+def build_prompt(messages: list[dict[str, Any]], preamble: bool, max_chars: int = MAX_PROMPT_CHARS) -> str:
     last_user = ""
     for message in reversed(messages):
         if message.get("role") == "user":
@@ -97,13 +97,13 @@ def build_prompt(messages: list[dict[str, Any]], preamble: bool) -> str:
         if system:
             last_user = f"[system: {system[:1200]}]\n\n{last_user}"
 
-    if len(last_user) > MAX_PROMPT_CHARS:
-        last_user = last_user[:MAX_PROMPT_CHARS] + "\n[...truncated]"
+    if len(last_user) > max_chars:
+        last_user = last_user[:max_chars] + "\n[...truncated]"
     return last_user
 
 
 def plan_prompt(messages: list[dict[str, Any]], cfg: Config, body: dict[str, Any]) -> PromptPlan:
-    user_text = build_prompt(messages, cfg.preamble)
+    user_text = build_prompt(messages, cfg.preamble, cfg.max_prompt_chars)
     tools = body.get("tools") or []
     if cfg.tools_mode != "auto" or not tools or body.get("tool_choice") == "none":
         return PromptPlan(user_text, set(), False)
