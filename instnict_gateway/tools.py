@@ -35,6 +35,8 @@ class PromptPlan:
     text: str
     tool_names: set[str]
     tool_aware: bool
+    # when set, the prompt is sent as these parts in order (only the reply to the last one is returned)
+    parts: tuple[str, ...] = ()
 
 
 @dataclass

@@ -276,6 +276,9 @@ Enable with `TOOLS_MODE=auto` (default in `.env.example`) and
 | `PREAMBLE` | `0` | forward OpenCode's system prompt as a prefix |
 | `GATEWAY_TOKEN` | *(empty)* | require `Authorization: Bearer <token>` |
 | `MIN_SEND_GAP_MS` | `1200` | minimum gap between sends |
+| `MAX_PROMPT_PARTS` | `4` | a prompt longer than `MAX_PROMPT_CHARS` is sent in up to this many parts ("Part i of n, just reply OK"; only the reply to the last part is returned). `1` turns it off (truncate). Over the cap, it is truncated and a warning is logged |
+| `PART_GAP_MS` | `3000` | minimum gap between the parts of one prompt |
+| `PART_ACK_S` | `20` | how long to wait for the bot's short OK after each part |
 | `DEDUPE_S` | `60` | reuse a reply for an identical prompt |
 | `MAX_FLOOD_WAIT_S` | `90` | sleep-and-retry limit for Telegram flood waits |
 | `TOOLS_MODE` | `off` | `auto` enables the command/tool loop |
