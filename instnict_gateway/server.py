@@ -28,7 +28,7 @@ from .tools import (
     new_call_id,
     parse_reply,
     recent_tool_results,
-    translate_command,
+    resolve_call,
 )
 
 log = logging.getLogger("instnict.server")
@@ -112,7 +112,7 @@ def plan_prompt(messages: list[dict[str, Any]], cfg: Config, body: dict[str, Any
     if not names:
         return PromptPlan(user_text, set(), False)
 
-    shell_ok = bool(names & {"bash", "read", "glob", "grep"})
+    shell_ok = bool(names & {"bash", "shell", "read", "glob", "grep"})
     results = recent_tool_results(messages)
     return PromptPlan(
         build_tool_prompt(user_text, results, catalog, bash_ok=shell_ok),
@@ -274,14 +274,12 @@ def create_app(cfg: Config | None = None, gateway: TelegramGateway | None = None
         tool_call = None
         if plan.tool_aware:
             content, tool_call = parse_reply(raw_text, plan.tool_names)
-            if tool_call is not None and tool_call.name not in plan.tool_names:
-                command = str(tool_call.arguments.get("command") or "")
-                translated = translate_command(command, plan.tool_names)
-                if translated is None:
+            if tool_call is not None:
+                resolved = resolve_call(tool_call, plan.tool_names)
+                if resolved is None:
+                    command = str(tool_call.arguments.get("command") or tool_call.name)
                     content = f"[suggested command, no matching tool: {command}]"
-                    tool_call = None
-                else:
-                    tool_call = translated
+                tool_call = resolved
 
         if not tool_call and not (content or "").strip():
             error_type = "timeout_error" if reply.timed_out else "upstream_error"

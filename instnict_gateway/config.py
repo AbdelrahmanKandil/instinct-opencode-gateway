@@ -56,7 +56,7 @@ def load_config() -> Config:
         tools_allowlist=tuple(
             name.strip()
             for name in os.getenv(
-                "TOOLS_ALLOWLIST", "bash,read,write,edit,glob,grep,list"
+                "TOOLS_ALLOWLIST", "bash,shell,read,write,edit,glob,grep,list"
             ).split(",")
             if name.strip()
         ),

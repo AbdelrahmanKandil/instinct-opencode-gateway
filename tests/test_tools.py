@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from instnict_gateway.tools import ToolCall, parse_reply, translate_command
+from instnict_gateway.tools import ToolCall, parse_reply, resolve_call, translate_command
 
 
 class ParseReplyTest(unittest.TestCase):
@@ -87,6 +87,73 @@ class ParseReplyTest(unittest.TestCase):
         answer, call = parse_reply("Here is your answer.", {"bash"})
         self.assertEqual(answer, "Here is your answer.")
         self.assertIsNone(call)
+
+
+class ShellToolTest(unittest.TestCase):
+    """OpenCode 2.x names its shell tool "shell"; older versions use "bash"."""
+
+    def test_fenced_command_accepted_with_shell_tool(self) -> None:
+        _, call = parse_reply("```bash\nwc -l a.txt\n```", {"shell", "read"})
+        self.assertEqual(call, ToolCall("bash", {"command": "wc -l a.txt"}))
+
+    def test_bash_call_renamed_to_shell(self) -> None:
+        call = resolve_call(ToolCall("bash", {"command": "wc -l a.txt"}), {"shell", "read"})
+        self.assertEqual(call, ToolCall("shell", {"command": "wc -l a.txt"}))
+
+    def test_bash_kept_for_old_clients(self) -> None:
+        call = resolve_call(ToolCall("bash", {"command": "pwd"}), {"bash"})
+        self.assertEqual(call, ToolCall("bash", {"command": "pwd"}))
+
+    def test_shell_preferred_over_translation(self) -> None:
+        call = resolve_call(ToolCall("bash", {"command": "ls -la"}), {"shell", "read"})
+        self.assertEqual(call.name, "shell")
+
+    def test_no_shell_falls_back_to_translation(self) -> None:
+        call = resolve_call(ToolCall("bash", {"command": "wc -l a.txt"}), {"read"})
+        self.assertEqual(call, ToolCall("read", {"path": "a.txt"}))
+
+    def test_unmappable_without_shell(self) -> None:
+        self.assertIsNone(resolve_call(ToolCall("bash", {"command": "rm x"}), {"read"}))
+
+    def test_empty_command(self) -> None:
+        self.assertIsNone(resolve_call(ToolCall("bash", {"command": " "}), {"shell"}))
+
+    def test_named_tool_passthrough_and_unknown(self) -> None:
+        call = ToolCall("read", {"path": "a"})
+        self.assertEqual(resolve_call(call, {"read"}), call)
+        self.assertIsNone(resolve_call(ToolCall("rm_rf", {}), {"read"}))
+
+
+class GlobTranslationTest(unittest.TestCase):
+    def test_grep_star_searches_cwd(self) -> None:
+        # live failure: "grep -s -l needle *" became grep(path="*")
+        self.assertEqual(
+            translate_command("grep -s -l needle *", {"grep"}),
+            ToolCall("grep", {"pattern": "needle", "path": "."}),
+        )
+
+    def test_grep_glob_becomes_include(self) -> None:
+        self.assertEqual(
+            translate_command("grep -n TODO *.py", {"grep"}),
+            ToolCall("grep", {"pattern": "TODO", "path": ".", "include": "*.py"}),
+        )
+
+    def test_ls_glob_uses_glob_tool(self) -> None:
+        self.assertEqual(translate_command("ls *.md", {"read", "glob"}), ToolCall("glob", {"pattern": "*.md"}))
+
+    def test_cat_glob_never_reads_literal_star(self) -> None:
+        self.assertEqual(translate_command("cat *.txt", {"read", "glob"}), ToolCall("glob", {"pattern": "*.txt"}))
+        self.assertIsNone(translate_command("cat *.txt", {"read"}))
+
+    def test_find_name(self) -> None:
+        self.assertEqual(
+            translate_command('find . -name "*.py"', {"glob"}),
+            ToolCall("glob", {"pattern": "**/*.py", "path": "."}),
+        )
+        self.assertEqual(
+            translate_command("find -name x.py", {"glob"}),
+            ToolCall("glob", {"pattern": "**/x.py", "path": "."}),
+        )
 
 
 if __name__ == "__main__":

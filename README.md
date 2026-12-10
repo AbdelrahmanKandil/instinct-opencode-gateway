@@ -5,13 +5,14 @@
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Docker](https://img.shields.io/badge/docker-ready-2496ED?logo=docker&logoColor=white)
 ![API](https://img.shields.io/badge/API-OpenAI--compatible-412991)
-![Tests](https://img.shields.io/badge/tests-59%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-73%20passing-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
 
 OpenCode speaks the OpenAI Chat Completions API. Instinct only speaks Telegram.
 This gateway bridges the two: it logs in as a Telegram **user**, sends your
 prompt as a normal chat message, waits for the bot's answer, and returns it as
-`/v1/chat/completions` — including streaming, and best-effort tool calls.
+`/v1/chat/completions` — including streaming and tool calls through
+OpenCode's shell tool.
 
 > Not affiliated with Instinct or Telegram. Use a **spare account**; automating a
 > user account is a gray area under Telegram's terms.
@@ -20,12 +21,7 @@ prompt as a normal chat message, waits for the bot's answer, and returns it as
 
 ## Warnings
 
-> **1. Very limited tool calling.** Tool support is a prompt-based workaround,
-> not native function calling. The bot can ignore the protocol, refuse to emit
-> commands, or return something that only maps to `read`/`grep`/`glob`. Do not
-> rely on it for real coding tasks — use a normal model for those.
-
-> **2. If the bot goes silent.** The bot sometimes stops answering. Send it a
+> **If the bot goes silent.** The bot sometimes stops answering. Send it a
 > casual message from the Telegram app (for example "I love you") to wake the
 > thread. If it replies, send a *different* short message — repeating the same
 > text can trip Telegram's anti-spam/flood limits and get the account
@@ -231,27 +227,35 @@ framed as advice:
 {"command":"ls -la"}
 ```
 
-The gateway asks only for that, then maps it onto the tools OpenCode actually
-exposes:
+The gateway asks only for that, then hands it to OpenCode's shell tool
+(`shell` in OpenCode 2.x, `bash` in older versions — both are recognised). The
+command runs exactly as the bot wrote it, so writes, edits and pipelines work.
+
+If the shell tool is not offered (or not in `TOOLS_ALLOWLIST`), simple read-only
+commands are mapped onto the file tools instead:
 
 | Bot command | Tool call |
 |---|---|
 | `ls [dir]` | `read(path=dir or ".")` |
-| `cat` / `head` / `tail FILE` | `read(path=FILE)` |
+| `ls *.md` | `glob(pattern="*.md")` |
+| `cat` / `head` / `tail` / `wc FILE` | `read(path=FILE)` |
 | `grep` / `rg PATTERN [PATH]` | `grep(pattern, path)` |
-| `find [PATH]` | `glob(pattern="**/*", path)` |
-| anything else, when `bash` is exposed | `bash(command)` |
+| `grep PATTERN *.py` | `grep(pattern, path=".", include="*.py")` |
+| `find [PATH] [-name GLOB]` | `glob(pattern="**/GLOB", path)` |
 
 Pipelines are reduced to their first command. Commands with no mapping are **not
 executed** — they come back as `[suggested command, no matching tool: ...]`.
 
-Enable with `TOOLS_MODE=auto` (default in `.env.example`) and
-`"capabilities": { "tools": true }`. Writing/editing files still needs a real
-coding model; treat tool results from a chatbot accordingly.
+The bot never answers system-prompt-style instructions (a `[tool protocol]`
+header, tool catalogs, `{"tool":...}` schemas). Keep the prompt conversational.
 
-> **Reminder:** tool-calling support is very limited (see
-> [Warnings](#warnings)). If the bot stops answering, wake the thread with a
-> casual Telegram message and vary your follow-ups.
+Enable with `TOOLS_MODE=auto` (default in `.env.example`) and
+`"capabilities": { "tools": true }`.
+
+> **Security:** with a shell tool, a third-party bot chooses commands that run
+> on your machine, and command output is sent back to it over Telegram. Set
+> OpenCode's shell permission to `ask`, and only use it in a directory with
+> nothing sensitive.
 
 ## Configuration
 
@@ -275,7 +279,7 @@ coding model; treat tool results from a chatbot accordingly.
 | `DEDUPE_S` | `60` | reuse a reply for an identical prompt |
 | `MAX_FLOOD_WAIT_S` | `90` | sleep-and-retry limit for Telegram flood waits |
 | `TOOLS_MODE` | `off` | `auto` enables the command/tool loop |
-| `TOOLS_ALLOWLIST` | `bash,read,write,edit,glob,grep,list` | tools offered in `auto` |
+| `TOOLS_ALLOWLIST` | `bash,shell,read,write,edit,glob,grep,list` | tools offered in `auto` |
 | `CAPTURE_REQUESTS` | `0` | dump the last request next to the session (debug) |
 | `GATEWAY_PORT` | `8788` | host port published by Compose |
 
@@ -349,12 +353,11 @@ install.sh, install.ps1, run.sh, install-service.sh
 
 ## Limitations
 
-- Instinct is a **chatbot**, not a coding agent: no system prompt/AGENTS.md, no
-  media, and write/edit tasks cannot be mapped from shell advice.
+- Instinct is a **chatbot**: it ignores system prompts/AGENTS.md and media.
+  Writes and edits happen through shell commands, not the `write`/`edit` tools.
 - One shared Telegram thread per account — parallel OpenCode sessions share
   context, and chatting manually during a request can pollute the reply.
 - Latency follows the bot (≈5–30 s, longer for complex asks).
-- Tool calling is best-effort and limited to the table above.
 
 ## Development
 
