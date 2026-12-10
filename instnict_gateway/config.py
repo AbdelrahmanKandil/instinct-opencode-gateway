@@ -35,6 +35,12 @@ class Config:
     max_file_bytes: int = 1_000_000
     # how long to keep waiting for a document the reply talks about, after the text stopped
     file_grace_s: float = 12.0
+    # a prompt longer than max_prompt_chars is sent in up to this many parts (1 = never split, truncate instead)
+    max_prompt_parts: int = 4
+    # minimum gap between two parts of one prompt, in ms (never below min_send_gap_ms)
+    part_gap_ms: int = 3000
+    # how long to wait for the bot's short acknowledgement of each part but the last
+    part_ack_s: int = 20
 
 
 def _int_env(name: str, default: int, low: int, high: int) -> int:
@@ -78,4 +84,7 @@ def load_config() -> Config:
         max_prompt_chars=_int_env("MAX_PROMPT_CHARS", 3800, 200, 4080),
         max_file_bytes=_int_env("MAX_FILE_BYTES", 1_000_000, 0, 1_000_000),
         file_grace_s=float(_int_env("FILE_GRACE_S", 12, 0, 60)),
+        max_prompt_parts=_int_env("MAX_PROMPT_PARTS", 4, 1, 8),
+        part_gap_ms=_int_env("PART_GAP_MS", 3000, 0, 30000),
+        part_ack_s=_int_env("PART_ACK_S", 20, 1, 120),
     )

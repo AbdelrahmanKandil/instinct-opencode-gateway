@@ -18,6 +18,7 @@ from starlette.routing import Route
 from telethon.errors import FloodWaitError
 
 from .assembler import Reply
+from .chunking import split_prompt
 from .config import Config, load_config
 from .redact import redact
 from .telegram import TelegramGateway
@@ -78,6 +79,17 @@ def _extract_text(content: Any) -> str:
 
 
 def build_prompt(messages: list[dict[str, Any]], preamble: bool, max_chars: int = MAX_PROMPT_CHARS) -> str:
+    return _truncate(full_prompt(messages, preamble), max_chars)
+
+
+def _truncate(text: str, max_chars: int) -> str:
+    if len(text) > max_chars:
+        return text[:max_chars] + "\n[...truncated]"
+    return text
+
+
+def full_prompt(messages: list[dict[str, Any]], preamble: bool) -> str:
+    """The text to send for the last user message, not yet shortened."""
     last_user = ""
     for message in reversed(messages):
         if message.get("role") == "user":
@@ -97,20 +109,30 @@ def build_prompt(messages: list[dict[str, Any]], preamble: bool, max_chars: int 
         if system:
             last_user = f"[system: {system[:1200]}]\n\n{last_user}"
 
-    if len(last_user) > max_chars:
-        last_user = last_user[:max_chars] + "\n[...truncated]"
     return last_user
 
 
 def plan_prompt(messages: list[dict[str, Any]], cfg: Config, body: dict[str, Any]) -> PromptPlan:
-    user_text = build_prompt(messages, cfg.preamble, cfg.max_prompt_chars)
+    full = full_prompt(messages, cfg.preamble)
     tools = body.get("tools") or []
-    if cfg.tools_mode != "auto" or not tools or body.get("tool_choice") == "none":
-        return PromptPlan(user_text, set(), False)
+    catalog, names = ("", set())
+    if cfg.tools_mode == "auto" and tools and body.get("tool_choice") != "none":
+        catalog, names = compact_catalog(tools, set(cfg.tools_allowlist))
 
-    catalog, names = compact_catalog(tools, set(cfg.tools_allowlist))
     if not names:
-        return PromptPlan(user_text, set(), False)
+        # plain chat: a long prompt is sent in parts when it fits in the allowed number, else truncated
+        if len(full) > cfg.max_prompt_chars and cfg.max_prompt_parts > 1:
+            parts = split_prompt(full, cfg.max_prompt_chars, cfg.max_prompt_parts)
+            if parts is not None and len(parts) > 1:
+                log.info("long prompt chars=%s sent in %s parts", len(full), len(parts))
+                return PromptPlan(parts[-1], set(), False, tuple(parts))
+            log.warning(
+                "prompt chars=%s needs more than %s parts; truncating to %s chars",
+                len(full), cfg.max_prompt_parts, cfg.max_prompt_chars,
+            )
+        return PromptPlan(_truncate(full, cfg.max_prompt_chars), set(), False)
+
+    user_text = _truncate(full, cfg.max_prompt_chars)
 
     shell_ok = bool(names & {"bash", "read", "glob", "grep"})
     results = recent_tool_results(messages)
@@ -244,7 +266,10 @@ def create_app(cfg: Config | None = None, gateway: TelegramGateway | None = None
         created = int(time.time())
 
         try:
-            reply: Reply = await gateway.send_and_wait(prompt)
+            if plan.parts:
+                reply: Reply = await gateway.send_and_wait(prompt, parts=plan.parts)
+            else:
+                reply = await gateway.send_and_wait(prompt)
         except FloodWaitError as exc:
             wait = int(getattr(exc, "seconds", 0) or 0)
             log.warning("telegram flood wait %ss", wait)
